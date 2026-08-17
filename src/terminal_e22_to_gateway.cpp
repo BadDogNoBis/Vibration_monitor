@@ -145,4 +145,4 @@ bool sendVibration(uint32_t sequence,
     Serial.print(message);
     return true;
 }
-} // namespace TerminalE22ToGateway
+} // namespace TerminalE22ToGateway 

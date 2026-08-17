@@ -2,9 +2,11 @@
 
 #include <Arduino.h>
 #include <Wire.h>
-#include <math.h>
 
+#include "acceleration_sample.h"
 #include "pins.h"
+#include "vibration_features.h"
+#include "vibration_filter.h"
 
 namespace
 {
@@ -14,7 +16,6 @@ constexpr uint32_t I2C_FREQUENCY = 400000;
 constexpr uint32_t SAMPLE_RATE_HZ = 400;
 constexpr uint32_t SAMPLE_INTERVAL_US = 1000000UL / SAMPLE_RATE_HZ;
 constexpr uint32_t PRINT_INTERVAL_MS = 100;
-constexpr uint32_t VIBRATION_WINDOW_MS = 200;
 
 namespace Lis3dhRegister
 {
@@ -31,13 +32,7 @@ uint32_t nextSampleUs = 0;
 uint32_t lastPrintMs = 0;
 uint8_t lis3dhAddress = LIS3DH_ADDRESS_SA0_LOW;
 
-float vibrationSumSquares = 0.0f;
-float vibrationPeakG = 0.0f;
-uint32_t vibrationSampleCount = 0;
-uint32_t vibrationWindowStartedAtMs = 0;
-float latestVibrationRmsG = 0.0f;
-float latestVibrationPeakG = 0.0f;
-uint32_t latestVibrationTimeMs = 0;
+VibrationFeatureResult latestVibration{};
 bool vibrationAvailable = false;
 
 bool writeRegister(uint8_t reg, uint8_t value)
@@ -119,7 +114,7 @@ bool initializeLis3dh()
     return true;
 }
 
-bool readAcceleration(float &xG, float &yG, float &zG)
+bool readAcceleration(AccelerationSample &sample)
 {
     uint8_t status = 0;
     if (!readRegister(Lis3dhRegister::STATUS_REG, status) || (status & 0x08) == 0)
@@ -139,9 +134,9 @@ bool readAcceleration(float &xG, float &yG, float &zG)
     const int16_t yRaw = static_cast<int16_t>(Wire.read() | (Wire.read() << 8)) >> 4;
     const int16_t zRaw = static_cast<int16_t>(Wire.read() | (Wire.read() << 8)) >> 4;
 
-    xG = xRaw * 0.001f;
-    yG = yRaw * 0.001f;
-    zG = zRaw * 0.001f;
+    sample.xG = xRaw * 0.001f;
+    sample.yG = yRaw * 0.001f;
+    sample.zG = zRaw * 0.001f;
     return true;
 }
 } // namespace
@@ -166,10 +161,9 @@ void begin()
     initialized = true;
     nextSampleUs = micros();
     lastPrintMs = millis();
-    vibrationWindowStartedAtMs = lastPrintMs;
-    vibrationSumSquares = 0.0f;
-    vibrationPeakG = 0.0f;
-    vibrationSampleCount = 0;
+    VibrationFilter::reset();
+    VibrationFeatures::reset(lastPrintMs);
+    latestVibration = {};
     vibrationAvailable = false;
 
     Serial.printf(
@@ -195,40 +189,29 @@ void update()
     }
     nextSampleUs += SAMPLE_INTERVAL_US;
 
-    float xG = 0.0f;
-    float yG = 0.0f;
-    float zG = 0.0f;
-    if (!readAcceleration(xG, yG, zG))
+    AccelerationSample rawSample{};
+    if (!readAcceleration(rawSample))
+    {
+        return;
+    }
+
+    AccelerationSample filteredSample{};
+    if (!VibrationFilter::process(rawSample, filteredSample))
     {
         return;
     }
 
     const uint32_t nowMs = millis();
-    const float amplitudeG = sqrtf(xG * xG + yG * yG + zG * zG);
+    const float amplitudeG = VibrationFeatures::calculateAmplitudeG(filteredSample);
 
-    vibrationSumSquares += amplitudeG * amplitudeG;
-    if (amplitudeG > vibrationPeakG)
+    VibrationFeatureResult completedWindow{};
+    if (VibrationFeatures::addSample(filteredSample, nowMs, completedWindow))
     {
-        vibrationPeakG = amplitudeG;
-    }
-    ++vibrationSampleCount;
-
-    if (nowMs - vibrationWindowStartedAtMs >= VIBRATION_WINDOW_MS &&
-        vibrationSampleCount > 0)
-    {
-        latestVibrationRmsG = sqrtf(
-            vibrationSumSquares / static_cast<float>(vibrationSampleCount));
-        latestVibrationPeakG = vibrationPeakG;
-        latestVibrationTimeMs = nowMs;
+        latestVibration = completedWindow;
         vibrationAvailable = true;
 
-        Serial.printf(">vibration_rms_g:%.4f\n", latestVibrationRmsG);
-        Serial.printf(">vibration_peak_g:%.4f\n", latestVibrationPeakG);
-
-        vibrationWindowStartedAtMs = nowMs;
-        vibrationSumSquares = 0.0f;
-        vibrationPeakG = 0.0f;
-        vibrationSampleCount = 0;
+        Serial.printf(">vibration_rms_g:%.4f\n", latestVibration.rmsAmplitudeG);
+        Serial.printf(">vibration_peak_g:%.4f\n", latestVibration.peakAmplitudeG);
     }
 
     if (nowMs - lastPrintMs < PRINT_INTERVAL_MS)
@@ -238,9 +221,9 @@ void update()
 
     lastPrintMs = nowMs;
 
-    Serial.printf(">accel_x_g:%.4f\n", xG);
-    Serial.printf(">accel_y_g:%.4f\n", yG);
-    Serial.printf(">accel_z_g:%.4f\n", zG);
+    Serial.printf(">accel_x_g:%.4f\n", filteredSample.xG);
+    Serial.printf(">accel_y_g:%.4f\n", filteredSample.yG);
+    Serial.printf(">accel_z_g:%.4f\n", filteredSample.zG);
     Serial.printf(">accel_magnitude_g:%.4f\n", amplitudeG);
 }
 
@@ -253,9 +236,9 @@ bool takeLatestVibration(float &rmsAmplitudeG,
         return false;
     }
 
-    rmsAmplitudeG = latestVibrationRmsG;
-    peakAmplitudeG = latestVibrationPeakG;
-    sampleTimeMs = latestVibrationTimeMs;
+    rmsAmplitudeG = latestVibration.rmsAmplitudeG;
+    peakAmplitudeG = latestVibration.peakAmplitudeG;
+    sampleTimeMs = latestVibration.sampleTimeMs;
     vibrationAvailable = false;
     return true;
 }
