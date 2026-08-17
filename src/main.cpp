@@ -15,6 +15,10 @@
 #include "temperature_packet.h"
 #include "vibration_packet.h"
 
+#if defined(GATEWAY_BLUETOOTH_TEST)
+#include "gateway_bluetooth_test.h"
+#endif
+
 #else
 #error "Select a PlatformIO environment with a DEVICE_ROLE build flag."
 #endif
@@ -42,6 +46,9 @@ void setup()
 
     E22GatewayReceiver::begin();
     GatewayDiagnostics::begin();
+#if defined(GATEWAY_BLUETOOTH_TEST)
+    GatewayBluetoothTest::begin();
+#endif
 #endif
 }
 
@@ -60,12 +67,18 @@ void loop()
     if (E22GatewayReceiver::takeLatestPacket(packet))
     {
         GatewayDiagnostics::recordTemperature(packet);
+#if defined(GATEWAY_BLUETOOTH_TEST)
+        GatewayBluetoothTest::recordTemperature(packet);
+#endif
     }
 
     VibrationPacket vibrationPacket{};
     if (E22GatewayReceiver::takeLatestVibrationPacket(vibrationPacket))
     {
         GatewayDiagnostics::recordVibration(vibrationPacket);
+#if defined(GATEWAY_BLUETOOTH_TEST)
+        GatewayBluetoothTest::recordVibration(vibrationPacket);
+#endif
     }
 #endif
 }
