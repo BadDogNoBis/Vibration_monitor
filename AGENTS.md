@@ -24,7 +24,6 @@
 - 当前空口数据是以 CRLF 结束的 ASCII 文本帧：
   - 温度：`TEMP,<sequence>,<terminalUptimeMs>,<temperatureC>`
   - 振动：`VIB,<sequence>,<terminalUptimeMs>,<rmsAmplitudeG>,<peakAmplitudeG>`
-- `test/test_e22_link/` 配合 `platformio-e22-test.ini` 提供 E22 链路硬件收发测试。它依赖实际接线，不应当作无需硬件的普通单元测试。
 
 ## 代码结构
 
@@ -65,7 +64,6 @@
 
 - 默认终端构建：`pio run` 或 `pio run -e esp32`。
 - 网关构建：`pio run -e gateway_wt32`。
-- E22 链路测试固件构建：`pio run -c platformio-e22-test.ini`。
 - 仅修改某一角色的专用代码时，至少构建对应环境；修改 `main.cpp`、共享头文件、数据协议或公共配置时，应构建终端和网关两个环境。
 - 涉及 E22 硬件链路时，编译成功不等于硬件验证成功。需要上传或实机测试时先向用户确认设备、端口、接线与操作授权。
 - 如果本机缺少 PlatformIO、依赖下载失败或没有连接硬件，应明确报告已完成的检查、未验证内容和原因，不得声称验证通过。

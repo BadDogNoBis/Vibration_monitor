@@ -43,26 +43,36 @@ Confirm that the WT32 is actually connected on COM4 before uploading.
 
 ## Receive on the PC
 
-The receiver requires Python 3.10 or newer and pyserial:
+The receiver requires Python 3.10 or newer and pyserial. On this workstation,
+the script defaults to the WT32 outgoing Bluetooth port `COM5`, so opening
+`receive_gateway_bluetooth.py` in VS Code and clicking **Run Python File** is
+enough to start the Bluetooth connection. No command-line argument or manual
+virtual-environment activation is required.
+
+The equivalent command is:
 
 ```powershell
 python -m pip install pyserial
 python test\test_gateway_bluetooth\receive_gateway_bluetooth.py --list-ports
-python test\test_gateway_bluetooth\receive_gateway_bluetooth.py --port COM7 --raw
+python test\test_gateway_bluetooth\receive_gateway_bluetooth.py
 ```
 
-Replace `COM7` with the outgoing Bluetooth COM port shown by Windows. The baud
-argument used by pyserial does not change the Bluetooth radio rate; it is only
-required when opening the virtual COM port.
+If Windows assigns a different outgoing port after the device is re-paired,
+override the script-specific default with `--port COMx`. This default belongs
+only to this Python script and does not change any other VS Code or serial-port
+configuration. The baud argument used by pyserial does not change the Bluetooth
+radio rate; it is only required when opening the virtual COM port.
 
 ## Plot over Bluetooth in Teleplot
 
-1. Close the Python receiver and any other application using the Bluetooth COM
-   port. Only one application can open the port at a time.
-2. In VS Code, run **Teleplot: Start teleplot session** from the Command Palette.
-3. Select the outgoing Bluetooth COM port and `115200` baud.
+1. In VS Code, run **Teleplot: Start teleplot session** or click **Teleplot** in
+   the status bar.
+2. Leave Teleplot's serial connection disconnected. The Python receiver is the
+   only application that opens `COM5` and forwards measurements to Teleplot over
+   UDP `127.0.0.1:47269`.
+3. Open `receive_gateway_bluetooth.py` and click **Run Python File**.
 4. Plot `gateway_temperature_c`, `gateway_vibration_rms_g`, and
    `gateway_vibration_peak_g`.
 
-The Python receiver ignores Teleplot records and continues to parse the CSV
-records when it is used instead of Teleplot.
+Keep other serial-terminal applications closed while the receiver is running;
+only one application can open the Bluetooth COM port at a time.

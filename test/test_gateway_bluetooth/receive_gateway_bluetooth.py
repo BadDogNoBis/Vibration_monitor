@@ -7,6 +7,7 @@ import argparse
 from dataclasses import dataclass
 from datetime import datetime
 import math
+import socket
 import sys
 
 try:
@@ -15,6 +16,10 @@ try:
 except ImportError:
     serial = None
     list_ports = None
+
+
+DEFAULT_BLUETOOTH_PORT = "COM5"
+TELEPLOT_ADDRESS = ("127.0.0.1", 47269)
 
 
 @dataclass
@@ -114,6 +119,22 @@ def format_status(
     return f"[{timestamp}] {temperature_text} | {vibration_text}"
 
 
+def publish_to_teleplot(
+    teleplot_socket: socket.socket,
+    reading: TemperatureReading | VibrationReading,
+) -> None:
+    if isinstance(reading, TemperatureReading):
+        messages = [f"gateway_temperature_c:{reading.temperature_c:.4f}|g"]
+    else:
+        messages = [
+            f"gateway_vibration_rms_g:{reading.rms_g:.4f}|g",
+            f"gateway_vibration_peak_g:{reading.peak_g:.4f}|g",
+        ]
+
+    for message in messages:
+        teleplot_socket.sendto(message.encode("ascii"), TELEPLOT_ADDRESS)
+
+
 def receive(port: str, raw: bool) -> None:
     if serial is None:
         raise RuntimeError("pyserial is not installed")
@@ -122,7 +143,14 @@ def receive(port: str, raw: bool) -> None:
     latest_vibration: VibrationReading | None = None
 
     print(f"Opening Bluetooth SPP serial port {port}. Press Ctrl+C to stop.")
-    with serial.Serial(port=port, baudrate=115200, timeout=1) as connection:
+    print(
+        "Forwarding measurements to Teleplot over UDP "
+        f"{TELEPLOT_ADDRESS[0]}:{TELEPLOT_ADDRESS[1]}."
+    )
+    with (
+        socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as teleplot_socket,
+        serial.Serial(port=port, baudrate=115200, timeout=1) as connection,
+    ):
         while True:
             raw_line = connection.readline()
             if not raw_line:
@@ -141,6 +169,8 @@ def receive(port: str, raw: bool) -> None:
             if reading is None:
                 continue
 
+            publish_to_teleplot(teleplot_socket, reading)
+
             if raw:
                 print(f"RAW {line}")
 
@@ -156,7 +186,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description="Receive WT32 E22 temperature and vibration data over Bluetooth SPP."
     )
-    parser.add_argument("--port", help="Windows Bluetooth outgoing COM port, for example COM7")
+    parser.add_argument(
+        "--port",
+        default=DEFAULT_BLUETOOTH_PORT,
+        help=f"Windows Bluetooth outgoing COM port (default: {DEFAULT_BLUETOOTH_PORT})",
+    )
     parser.add_argument(
         "--list-ports",
         action="store_true",
@@ -176,9 +210,6 @@ def main() -> int:
     if args.list_ports:
         list_serial_ports()
         return 0
-
-    if not args.port:
-        parser.error("--port is required unless --list-ports is used")
 
     try:
         receive(args.port, args.raw)
